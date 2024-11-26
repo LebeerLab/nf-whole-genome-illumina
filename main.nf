@@ -250,6 +250,23 @@ process ANNOTATION {
     """
 }
 
+process DOWNLOAD_GUNC_DB {
+    container "metashot/gunc:1.0.5-1"
+
+    publishDir "${gunc_db_dir}", method: 'move'
+
+    input:
+    path(gunc_db_dir)
+
+    output:
+    path("*.dmnd")
+    
+    script:
+    """
+    gunc download_db ${gunc_db_dir}
+    """
+}
+
 process DETECT_CHIMERS_CONTAMINATION {
     container "metashot/gunc:1.0.5-1"
 
@@ -470,7 +487,17 @@ workflow assembly {
     
 
     if (params.gunc_db != null) {
-        DETECT_CHIMERS_CONTAMINATION(assemblies, file(params.gunc_db))
+        gunc_db = new File(params.gunc_db)
+        if (!gunc_db.exists()){
+            gunc_dir = new File(gunc_db.getParent())
+            gunc_dir.mkdirs()
+            
+            DOWNLOAD_GUNC_DB(Channel.fromPath(gunc_dir))
+            DETECT_CHIMERS_CONTAMINATION(assemblies, DOWNLOAD_GUNC_DB.out)
+        } else {
+            DETECT_CHIMERS_CONTAMINATION(assemblies, file(params.gunc_db))
+        }
+
         gunc_ch = DETECT_CHIMERS_CONTAMINATION.out.gunc
         ch_versions = ch_versions.mix(
             DETECT_CHIMERS_CONTAMINATION.out.versions.first()
