@@ -1,13 +1,11 @@
-params.fnadir = "${launchDir}/fnas/*.fna"
+params.gbff = "${launchDir}/results/run01/*/annotation/*.gbff.gz"
 
 
-include { ANTISMASH } from './main.nf' addParams(OUTDIR: "${params.outdir}", RUNNAME: "${params.runName}")
-include { ANNOTATION } from './../../main.nf'
+include { ANTISMASH_GUNZIPPED } from './main.nf' addParams(OUTDIR: "${params.outdir}", RUNNAME: "${params.runName}")
 
 workflow {
 
-    fnadir = channel.fromPath(params.fnadir)
-    fnas = fnadir.map { tuple(file(it).getBaseName(), it ) } 
-    ANNOTATION(fnas)
-    ANTISMASH(ANNOTATION.out.annotation)
+    gbffdir = channel.fromPath(params.gbff)
+    gbff = gbffdir.map { tuple(file(it).getBaseName().split(".gbff")[0], it ) } 
+    ANTISMASH_GUNZIPPED(gbff)
 }

@@ -450,6 +450,9 @@ workflow assembly {
           .map{ tuple(it[0].replace(/\.fa/, "")
                            .replaceAll(/\./, "_"), it[1]) 
            }
+          .map{tuple(it[0].replace("_contigs",""),
+               it[1])
+           }
           .set{ reads_clean_name }
 
 
@@ -537,6 +540,7 @@ workflow classification {
     }
     emit:
     versions = ch_versions
+    classif = MERGE_CLASSIFICATION.out
 }
 
 workflow {
@@ -586,6 +590,13 @@ workflow {
     ch_versions = ch_versions.mix(
         classification.out.versions
     )
+
+    // TODO: extract annotation step from assembly and use classification in annotation
+    // classifications = classification.out.classif
+    // .splitCsv(header: true, sep: "\t")
+    // .map { row -> tuple(row.user_genome , row.classification)}
+    // view(classifications)
+
     }
     // collect versions
     ch_versions.unique().collectFile(name: 'software_versions.yml', storeDir: params.outdir)
