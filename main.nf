@@ -42,7 +42,8 @@ include { READ_SAMPLESHEET } from './modules/samplesheet' addParams(
     rv_reads : "${params.rv_reads}", runName : "${params.runName}")
 
 include { ANTISMASH } from './modules/antismash' addParams(OUTDIR: "${params.outdir}", RUNNAME: "${params.runName}")
-include { AMR_FINDER_UPDATE_DB; AMR_FINDER } from './modules/amr' addParams(OUTDIR: "${params.outdir}", RUNNAME: "${params.runName}")
+include { AMR_FINDER_UPDATE_DB; AMR_FINDER; search_amr_genes } from './modules/amr' addParams(OUTDIR: "${params.outdir}", RUNNAME: "${params.runName}") 
+
 // ================================================================
 def helpMessage() {
     log.info"""
@@ -493,9 +494,11 @@ workflow assembly {
      }
     }
     if (!params.skip_amr) {
-        amrfinder(assemblies)
+        assembly_f = assemblies
+          .map{ it -> tuple(it[0], file("${it[1]}/*_contigs.fna")) }
+        search_amr_genes(assembly_f)
         ch_versions = ch_versions.mix(
-            amrfinder.out.versions
+            search_amr_genes.out.versions
         )
     }
 
