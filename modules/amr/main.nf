@@ -10,7 +10,7 @@ process RGI {
     path(amr_db)
 
     output:
-    tuple val("6.0.3"), val("4.0.1"), path("*_amr_hits.txt"), emit: amr
+    path("*_amr_hits.txt"), emit: amr
     path("versions.yml"), emit: versions
 
     script:
@@ -36,6 +36,7 @@ process RGI_UPDATE_DB {
     
     output:
     path("card.json"), emit: amr_db
+    
 
     script:
     """
@@ -53,6 +54,7 @@ process AMR_FINDER_UPDATE_DB {
 
     output:
     path("amrdb/*.1"), emit: amr_db
+    path("amrdb/latest/database_format_version.txt"), emit: db_ver
 
     script:
     """
@@ -73,7 +75,7 @@ process AMR_FINDER {
     path(amr_db)
 
     output:
-    tuple val("4.2.7"), val("4.2"), path("*_amr_hits"), emit: amr
+    path("*_amr_hits"), emit: amr
     path("versions.yml"), emit: versions
     script:
     def outf = id + "_amr_hits"
@@ -103,7 +105,7 @@ process AMR_FINDER_FROM_FILE {
     path(amr_db)
 
     output:
-    tuple val("4.2.7"), val("4.2"),  path("*_amr_hits"), emit: amr
+    path("*_amr_hits"), emit: amr
     path("versions.yml"), emit: versions
     script:
     def outf = id + "_amr_hits"
@@ -219,6 +221,13 @@ workflow search_amr_genes {
   AMR_FINDER_UPDATE_DB()
   RGI_UPDATE_DB()
 
+  rgi_db_version = RGI_UPDATE_DB.out.amr_db.first()
+     .map{
+       it.text.split("_version\":\"")[1].split("\"")[0] 
+  }
+  amrfinder_db_version = AMR_FINDER_UPDATE_DB.out.db_ver
+    .map{ it.text.trim() }
+  
   AMR_FINDER_FROM_FILE(data, AMR_FINDER_UPDATE_DB.out.amr_db)
   ch_versions = ch_versions.mix(
         AMR_FINDER_FROM_FILE.out.versions.first()
@@ -228,19 +237,29 @@ workflow search_amr_genes {
         RGI.out.versions.first()
   )
 
-  RGI.out.versions.first()
+  rgi_version = RGI.out.versions.first()
       .map{
-          it.text.trim()
+          it.text.split('rgi:')[1].trim()
       }
-      .view()
+  amrfinder_version = AMR_FINDER_FROM_FILE.out.versions.first()
+      .map{
+         it.text.split('amrfinder:')[1].trim()
+      }    
+
 
   rgi_amr = RGI.out.amr
+    .combine(rgi_version)
+    .combine(rgi_db_version)
+    .map{ res, tool_ver, db_ver -> tuple(tool_ver, db_ver, res) }
     .branch{ tp ->
       empty: tp[2].countLines() <= 1
       has_amr: tp[2].countLines() > 1
     }
 
   amrfinder_amr = AMR_FINDER_FROM_FILE.out.amr
+    .combine(amrfinder_version)
+    .combine(amrfinder_db_version)
+    .map{ res, tool_ver, db_ver -> tuple(tool_ver, db_ver, res) }
     .branch{ tp ->
       empty: tp[2].countLines() <= 1
       has_amr: tp[2].countLines() > 1
