@@ -155,7 +155,7 @@ process RESFINDER {
 process HAMRONIZE_RGI {
   container 'docker.io/finlaymaguire/hamronization:latest'
   input:
-  tuple val(version_rgi), val(version_rgi_db), path(rgi)
+  tuple path(rgi), val(version_rgi), val(version_rgi_db)
   output:
   path("rgi_res"), emit: report
 
@@ -172,7 +172,7 @@ process HAMRONIZE_AMRFINDER {
   container 'docker.io/finlaymaguire/hamronization:latest'
 
   input:
-  tuple val(version_amrfinder), val(version_amrfinder_db), path(amrfinder)
+  tuple path(amrfinder), val(version_amrfinder), val(version_amrfinder_db)
   output:
   path("amrfinder_res"), emit: report
   script:
@@ -248,29 +248,30 @@ workflow search_amr_genes {
 
 
   rgi_amr = RGI.out.amr
+    .filter{
+       f -> f.countLines() > 1
+     }
+    .collect()
+    .map{ [it] }
     .combine(rgi_version)
     .combine(rgi_db_version)
-    .map{ res, tool_ver, db_ver -> tuple(tool_ver, db_ver, res) }
-    .branch{ tp ->
-      empty: tp[2].countLines() <= 1
-      has_amr: tp[2].countLines() > 1
-    }
 
   amrfinder_amr = AMR_FINDER_FROM_FILE.out.amr
+    .filter{
+       f -> f.countLines() > 1
+     }
+    .collect()
+    .map{ [it] }
     .combine(amrfinder_version)
     .combine(amrfinder_db_version)
-    .map{ res, tool_ver, db_ver -> tuple(tool_ver, db_ver, res) }
-    .branch{ tp ->
-      empty: tp[2].countLines() <= 1
-      has_amr: tp[2].countLines() > 1
-    }
+
 
   HAMRONIZE_AMRFINDER(
-    amrfinder_amr.has_amr.collect()
+    amrfinder_amr
   )
 
   HAMRONIZE_RGI(
-    rgi_amr.has_amr.collect()
+    rgi_amr
   )      
 
   all_hamronized = HAMRONIZE_RGI.out.report
