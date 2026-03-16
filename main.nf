@@ -8,7 +8,7 @@ params.rv_reads = "rv_reads"
 params.runName = "run01"
 
 params.gtdb_db = null
-params.mash_db = "mdb"
+params.mash_db = null
 params.gunc_db = null
 params.bakta_db = null
 
@@ -42,6 +42,7 @@ include { READ_SAMPLESHEET } from './modules/samplesheet' addParams(
 
 include { ANTISMASH } from './modules/antismash' addParams(OUTDIR: "${params.outdir}", RUNNAME: "${params.runName}")
 include { AMR_FINDER_UPDATE_DB; AMR_FINDER } from './modules/amr' addParams(OUTDIR: "${params.outdir}", RUNNAME: "${params.runName}")
+include { DOWNLOAD_GUNC_DB; DOWNLOAD_GTDB_TK_DB } from './modules/download'
 // ================================================================
 def helpMessage() {
     log.info"""
@@ -250,22 +251,6 @@ process ANNOTATION {
     """
 }
 
-process DOWNLOAD_GUNC_DB {
-    container "metashot/gunc:1.0.5-1"
-
-    publishDir "${gunc_db_dir}", method: 'move'
-
-    input:
-    path(gunc_db_dir)
-
-    output:
-    path("*.dmnd")
-    
-    script:
-    """
-    gunc download_db ${gunc_db_dir}
-    """
-}
 
 process DETECT_CHIMERS_CONTAMINATION {
     container "metashot/gunc:1.0.5-1"
@@ -546,9 +531,20 @@ workflow assembly {
 workflow classification {
     take: contigs
     main:
+
+    ch_versions = Channel.empty()
+
     if (params.gtdb_db != null) {
-      
-        ch_versions = Channel.empty()
+
+        gtdb_db_path = new File(params.gtdb_db)
+        mash_db_path = new File(params.mash_db)
+
+        if (!gtdb_db_path.exists() && !mash_db_path.exist()){
+            gtdb_dir = new File(gtdb_db_path.getParent())
+            gtdb_dir.mkdirs()
+            DOWNLOAD_GTDB_TK_DB(gtdb_dir)
+        }
+
         CLASSIFICATION(contigs, file(params.gtdb_db), file(params.mash_db))
         ch_versions = ch_versions.mix(
             CLASSIFICATION.out.versions.first()
