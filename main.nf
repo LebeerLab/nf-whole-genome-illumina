@@ -193,6 +193,34 @@ process PLASMID_ASSEMBLY{
     """
 }
 
+process CHECKM2 {
+    container null
+    conda 'conda-forge/checkm2'
+
+    tag "${pair_id}" 
+    label 'big_mem'
+
+    //publishDir "${params.outdir}/${params.runName}/${pair_id}", mode: 'copy'
+
+    input:
+    path(assemblies)
+
+    output:
+    path("checkm2_results"), emit: results
+    path("versions.yml"), emit: versions
+
+    script:
+    """ 
+    checkm2 predict --threads ${task.cpus} ${assemblies} checkm2_results
+    
+    cat <<-END_VERSIONS > versions.yml
+    "${task.process}":
+        checkm: \$(checkm | grep -oP '\\d{1,2}.\\d{1,2}.\\d{1,2}';)
+    END_VERSIONS    
+    """
+}
+
+
 process CHECKM {
     container "theoaphidian/checkm:latest"
 
@@ -254,7 +282,10 @@ process ANNOTATION {
 }
 
 process DETECT_CHIMERS_CONTAMINATION {
-    container "metashot/gunc:1.0.5-1"
+   
+    //container "metashot/gunc:1.0.5-1"
+    container null
+    conda "bioconda::gunc"
 
     tag "${pair_id}"
 
@@ -496,6 +527,7 @@ workflow assembly {
     if (!params.skip_amr) {
         assembly_f = assemblies
           .map{ it -> tuple(it[0], file("${it[1]}/*_contigs.fna")) }
+        
         search_amr_genes(assembly_f)
         ch_versions = ch_versions.mix(
             search_amr_genes.out.versions
@@ -595,10 +627,10 @@ workflow {
     )
 
     // TODO: extract annotation step from assembly and use classification in annotation
-    // classifications = classification.out.classif
-    // .splitCsv(header: true, sep: "\t")
-    // .map { row -> tuple(row.user_genome , row.classification)}
-    // view(classifications)
+    classifications = classification.out.classif
+      .splitCsv(header: true, sep: "\t")
+      .map { row -> tuple(row.user_genome , row.classification)}
+    view(classifications)
 
     }
     // collect versions

@@ -103,6 +103,9 @@ class SampleSheet:
                     self.rev_col in smpsh.columns
                 ), f"Reverse column {self.rev_col} not found in file with header {smpsh.columns.values}."
             self.content = smpsh
+
+            assert not (smpsh[self.fw_col].isnull().any()), f"Missing value in forward reads column"
+
         except AssertionError as e:
             fatal_error_message(f"Error during reading samplesheet:\n{e}")
 
@@ -315,7 +318,6 @@ class SampleSheet:
         else:
             rt = os.path.dirname(self.filename)
         simple_names = simplify_samplenames(inp_files)
-
         return simple_names.apply(lambda x: find_matching_file(x, rt, absolute))
 
 if __name__ == "__main__":
