@@ -8,7 +8,7 @@ params.rv_reads = "rv_reads"
 params.runName = "run01"
 
 params.gtdb_db = null
-params.mash_db = "mdb"
+params.checkm2_db = null
 params.gunc_db = null
 params.bakta_db = null
 params.amr_db = null
@@ -42,6 +42,7 @@ include { READ_SAMPLESHEET } from './modules/samplesheet' addParams(
     rv_reads : "${params.rv_reads}", runName : "${params.runName}")
 
 include { ANTISMASH } from './modules/antismash' addParams(OUTDIR: "${params.outdir}", RUNNAME: "${params.runName}")
+include { ANTISMASH as ANTISMASH_RETRY } from './modules/antismash' addParams(OUTDIR: "${params.outdir}", RUNNAME: "${params.runName}")
 include { AMR_FINDER_UPDATE_DB; AMR_FINDER; search_amr_genes } from './modules/amr' addParams(OUTDIR: "${params.outdir}", RUNNAME: "${params.runName}") 
 
 // ================================================================
@@ -58,7 +59,6 @@ def helpMessage() {
       --runName                 Name of the run. Default: ${params.runName}
       --gtdb_db                 Path to gtdb reference database. Default = ${params.gtdb_db}
       --gunc_db                 Path to a gunc reference database. Default = ${params.gunc_db}
-      --mash_db                 Path to the mash db made from the gtdb_db. Leave as is if you want the pipeline to generate this file (takes 45 minutes). Default = ${params.mash_db}
       --bakta_db                Path to the annotation db needed for bakta. Default = ${params.bakta_db}
 
     Optional arguments:
@@ -200,19 +200,24 @@ process CHECKM2 {
     tag "${pair_id}" 
     label 'big_mem'
 
-    //publishDir "${params.outdir}/${params.runName}/${pair_id}", mode: 'copy'
+    publishDir "${params.outdir}/${params.runName}", mode: 'copy'
 
     input:
     path(assemblies)
+    path(checkm2db)
 
     output:
-    path("checkm2_results"), emit: results
+    path("checkm2.tsv"), emit: results
     path("versions.yml"), emit: versions
 
     script:
     """ 
-    checkm2 predict --threads ${task.cpus} ${assemblies} checkm2_results
-    
+    checkm2 predict  \
+      --database_path $checkm2db \
+      --threads ${task.cpus} \
+      -i ${assemblies} \
+      -o checkm2_results
+    mv checkm2_results/quality_report.tsv checkm2.tsv
     cat <<-END_VERSIONS > versions.yml
     "${task.process}":
         checkm: \$(checkm | grep -oP '\\d{1,2}.\\d{1,2}.\\d{1,2}';)
@@ -330,7 +335,7 @@ process MERGE_QC {
 }
 
 process CLASSIFICATION {
-    container "theoaphidian/gtdbtk-entry"
+    container "community.wave.seqera.io/library/gtdbtk:2.7.2--64b0fd171db01270"
     containerOptions "-v ${params.gtdb_db}:/refdata"
     //conda "$projectDir/conda-env/gtdbtk.yaml"
     //publishDir "${params.outdir}/${params.runName}", mode: 'copy'
@@ -339,23 +344,21 @@ process CLASSIFICATION {
     input:
     path(contigs)
     path(gtdb_db)
-    path(mash_db)
 
     output:
     tuple path("*bac120.summary.tsv"), path("**bac120.ani_summary.tsv"), emit: classif
     path("versions.yml"), emit: versions
-    //path("mash_db"), emit: mash_db
 
     script:
-    def fastani = params.skip_fastani ? "--skip_ani_screen" : "--mash_db $mash_db"
     """
+    export GTDBTK_DATA_PATH="/refdata"
+
     gtdbtk classify_wf \
     --genome_dir . \
     --out_dir . \
     --cpus ${task.cpus} \
     --pplacer_cpus 1 \
-    --scratch_dir tmp \
-    $fastani
+    --scratch_dir tmp
     
     cat <<-END_VERSIONS > versions.yml
     "${task.process}":
@@ -509,8 +512,13 @@ workflow assembly {
     ch_versions = ch_versions.mix(
         CHECKM.out.versions.first()
     )
+    if (params.checkm2_db != null) {
+      CHECKM2(assemblies.collect(), file(params.checkm2_db))
+      ch_versions = ch_versions.mix(
+        CHECKM2.out.versions.first()
+      )
+    }
     
-
     if (params.gunc_db != null) {
         DETECT_CHIMERS_CONTAMINATION(assemblies, file(params.gunc_db))
         gunc_ch = DETECT_CHIMERS_CONTAMINATION.out.gunc
@@ -551,7 +559,17 @@ workflow assembly {
             ANNOTATION.out.versions.first()
         )
         if (!params.skip_smash) {
-        ANTISMASH(predicted_genes_ch)
+        ANTISMASH(predicted_genes_ch, Channel.value("none"))
+        
+        failed_antismash = ANTISMASH.out.status
+            .filter{ pair_id, annotation, status -> status != 0 }
+            .map{ pair_id, annotation, status -> tuple(pair_id, annotation) }
+        failed_antismash_fna = fnas.join(failed_antismash)
+            .map{ pair_id, fna, annot -> tuple(pair_id, fna) }
+        gf_tool = Channel.value("prodigal")
+        ANTISMASH_RETRY(failed_antismash_fna, gf_tool)
+
+
         ch_versions = ch_versions.mix(
             ANTISMASH.out.versions.first()
         )}
@@ -567,7 +585,7 @@ workflow classification {
     if (params.gtdb_db != null) {
       
         ch_versions = Channel.empty()
-        CLASSIFICATION(contigs, file(params.gtdb_db), file(params.mash_db))
+        CLASSIFICATION(contigs, file(params.gtdb_db))
         ch_versions = ch_versions.mix(
             CLASSIFICATION.out.versions.first()
         )

@@ -47,7 +47,7 @@ process MULTIQC {
     container params.CONTAINER
     
     input:
-    path('fastp/*')
+    path(genomes)
 
     output:
     path("multiqc_report.html")
@@ -63,3 +63,4 @@ process MULTIQC {
     END_VERSIONS   
     """
 }
+
