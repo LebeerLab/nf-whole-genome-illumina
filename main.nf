@@ -5,9 +5,11 @@ params.outdir = "results"
 params.sampleName = "ID"
 params.fw_reads = "fw_reads"
 params.rv_reads = "rv_reads"
+params.single_end = false
 params.runName = "run01"
 
 params.gtdb_db = null
+params.gtdb_scratch = "/mnt/d/scratch"
 params.checkm2_db = null
 params.gunc_db = null
 params.bakta_db = null
@@ -38,12 +40,12 @@ params.plasmids_only = false
 //===== INCLUDE MODULES ==========================================
 include { FASTP; MULTIQC } from './modules/qc' addParams(OUTPUT: "${params.outdir}")
 include { READ_SAMPLESHEET } from './modules/samplesheet' addParams(
-    sampleName : "${params.sampleName}", fw_reads : "${params.fw_reads}", 
+    sampleName : "${params.sampleName}", fw_reads : "${params.fw_reads}",
     rv_reads : "${params.rv_reads}", runName : "${params.runName}")
 
 include { ANTISMASH } from './modules/antismash' addParams(OUTDIR: "${params.outdir}", RUNNAME: "${params.runName}")
 include { ANTISMASH as ANTISMASH_RETRY } from './modules/antismash' addParams(OUTDIR: "${params.outdir}", RUNNAME: "${params.runName}")
-include { AMR_FINDER_UPDATE_DB; AMR_FINDER; search_amr_genes } from './modules/amr' addParams(OUTDIR: "${params.outdir}", RUNNAME: "${params.runName}") 
+include { AMR_FINDER_UPDATE_DB; AMR_FINDER; search_amr_genes } from './modules/amr' addParams(OUTDIR: "${params.outdir}", RUNNAME: "${params.runName}")
 
 // ================================================================
 def helpMessage() {
@@ -100,10 +102,7 @@ def paramsUsed() {
     """.stripIndent()
 }
 
-if (params.help  || params.h){
-    helpMessage()
-    exit 0
-}
+
 
 process ASSEMBLY {
     errorStrategy 'ignore'
@@ -195,15 +194,15 @@ process PLASMID_ASSEMBLY{
 
 process CHECKM2 {
     container null
-    conda 'conda-forge/checkm2'
+    conda 'bioconda::checkm2'
 
     tag "${pair_id}" 
     label 'big_mem'
 
-    publishDir "${params.outdir}/${params.runName}", mode: 'copy'
+    //publishDir "${params.outdir}/${params.runName}", mode: 'copy'
 
     input:
-    path(assemblies)
+    tuple val(pair_id), path(assembly)
     path(checkm2db)
 
     output:
@@ -215,12 +214,12 @@ process CHECKM2 {
     checkm2 predict  \
       --database_path $checkm2db \
       --threads ${task.cpus} \
-      -i ${assemblies} \
+      -i ${assembly} \
       -o checkm2_results
     mv checkm2_results/quality_report.tsv checkm2.tsv
     cat <<-END_VERSIONS > versions.yml
     "${task.process}":
-        checkm: \$(checkm | grep -oP '\\d{1,2}.\\d{1,2}.\\d{1,2}';)
+        checkm2: \$(checkm2 | grep -oP '\\d{1,2}.\\d{1,2}.\\d{1,2}';)
     END_VERSIONS    
     """
 }
@@ -335,8 +334,9 @@ process MERGE_QC {
 }
 
 process CLASSIFICATION {
-    container "community.wave.seqera.io/library/gtdbtk:2.7.2--64b0fd171db01270"
-    containerOptions "-v ${params.gtdb_db}:/refdata"
+    container "community.wave.seqera.io/library/gtdbtk:2.8.0--bf186b450e6b61c0"
+    containerOptions "-v ${params.gtdb_db}:/refdata -v ${params.gtdb_scratch}:/scratch" 
+
     //conda "$projectDir/conda-env/gtdbtk.yaml"
     //publishDir "${params.outdir}/${params.runName}", mode: 'copy'
     label "big_mem"
@@ -358,7 +358,7 @@ process CLASSIFICATION {
     --out_dir . \
     --cpus ${task.cpus} \
     --pplacer_cpus 1 \
-    --scratch_dir tmp
+    --scratch_dir /scratch
     
     cat <<-END_VERSIONS > versions.yml
     "${task.process}":
@@ -507,16 +507,19 @@ workflow assembly {
     
     // QC  
     if (!params.skip_qc){
-    CHECKM(assemblies)
-    checkm_ch = CHECKM.out.results
-    ch_versions = ch_versions.mix(
-        CHECKM.out.versions.first()
-    )
+   
     if (params.checkm2_db != null) {
-      CHECKM2(assemblies.collect(), file(params.checkm2_db))
+      CHECKM2(assemblies, file(params.checkm2_db))
+      checkm_ch = CHECKM2.out.results
       ch_versions = ch_versions.mix(
         CHECKM2.out.versions.first()
       )
+    } else {
+      CHECKM(assemblies)
+      checkm_ch = CHECKM.out.results
+      ch_versions = ch_versions.mix(
+        CHECKM.out.versions.first()
+    )
     }
     
     if (params.gunc_db != null) {
@@ -559,6 +562,7 @@ workflow assembly {
             ANNOTATION.out.versions.first()
         )
         if (!params.skip_smash) {
+
         ANTISMASH(predicted_genes_ch, Channel.value("none"))
         
         failed_antismash = ANTISMASH.out.status
@@ -597,6 +601,11 @@ workflow classification {
 }
 
 workflow {
+    if (params.help  || params.h){
+        helpMessage()
+        exit 0
+    }
+
     paramsUsed()
     ch_versions = Channel.empty()
 
